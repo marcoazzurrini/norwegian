@@ -26,7 +26,10 @@ const isGlossed = (t: Token): boolean =>
 
 const finished: Effect[] = [
   { id: story.id, type: "storyDone" },
-  { result: { itemIds: [], right: 0, taught: 0, wrong: 0 }, type: "done" },
+  {
+    result: { failed: [], itemIds: [], right: 0, taught: 0, wrong: 0 },
+    type: "done",
+  },
 ];
 
 describe("a story", () => {

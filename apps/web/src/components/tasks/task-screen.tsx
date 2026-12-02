@@ -39,6 +39,7 @@ export const TaskScreen = ({ task, frame, onDone }: TaskScreenProps) => {
         <PatternTask
           item={task.item}
           practice={task.practice}
+          again={task.again}
           frame={frame}
           onDone={onDone}
         />

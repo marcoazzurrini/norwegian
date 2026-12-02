@@ -1,5 +1,5 @@
 import type { Course, Sentence } from "@norsk/course";
-import { explainRequest, sentenceTask } from "@norsk/engine";
+import { explainRequest, reviewedItems, sentenceTask } from "@norsk/engine";
 import type { SentenceEvent, SentenceState, TaskResult } from "@norsk/engine";
 import type { ExplainRequest } from "@norsk/protocol";
 import {
@@ -27,6 +27,7 @@ import { AnswerField } from "./answer-field";
 import type { Frame } from "./frame";
 import { HelpButtons } from "./help";
 import { ORDER_ONLY, differenceFacts, itemFacts, itemName } from "./items";
+import { RuleCard } from "./rule-card";
 import { hintText, sentenceNote } from "./sentence-text";
 import { taskStyles } from "./task-styles";
 import { useTask } from "./use-task";
@@ -68,6 +69,11 @@ const styles = stylex.create({
   wrongInk: { color: color.redInk },
   hint: {
     marginTop: { default: "0.25rem", [stylex.env.desktop]: "0.625rem" },
+  },
+  rule: {
+    alignSelf: "stretch",
+    display: "flex",
+    flexDirection: "column",
   },
   covered: {
     alignSelf: "stretch",
@@ -175,7 +181,7 @@ export const SentenceView = ({
 }: SentenceViewProps) => {
   const course = useCourse();
   const [input, setInput] = useState("");
-  const { sentence, covered, phase } = state;
+  const { sentence, phase } = state;
 
   const check = () => {
     send({ text: input, type: "answer" });
@@ -190,6 +196,16 @@ export const SentenceView = ({
   const failed = phase.step === "result" ? phase.failed : [];
   // Items the wrong answer says nothing about: a misspelled word does not show whether its form was known.
   const unsure = phase.step === "result" ? phase.unsure : [];
+
+  // What the answer is recorded for: the items of the sentence, and a pattern that failed without
+  // being in it.
+  const covered = reviewedItems(state, failed);
+
+  // The patterns the learner broke. Each is shown with its rule and examples: the correction of one
+  // sentence names the right form, and does not show the rule the form follows.
+  const brokenRules = failed
+    .map((id) => course.item(id))
+    .filter((one) => one.kind === "pattern" && one.rule !== undefined);
 
   return (
     <Focus
@@ -304,6 +320,11 @@ export const SentenceView = ({
           {aiText === null ? null : (
             <AiNote label="Explanation">{aiText}</AiNote>
           )}
+          {brokenRules.map((rule) => (
+            <div key={rule.id} {...stylex.props(effects.rise, styles.rule)}>
+              <RuleCard item={rule} lead={`${rule.title ?? rule.text}.`} />
+            </div>
+          ))}
           {covered.length > 0 ? (
             <div {...stylex.props(effects.rise, styles.covered)}>
               <div {...stylex.props(styles.coveredHead)}>

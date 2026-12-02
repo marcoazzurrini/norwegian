@@ -1,5 +1,7 @@
 // Teaches a grammar pattern: contrasting examples and a short rule, reading questions, then typed sentences.
 // The pattern counts as taught once the reading questions are answered; the sentences then review it.
+// The same lesson is given again to a learner who keeps missing a pattern they were taught. It then
+// teaches nothing new: the pattern keeps its memory, and the sentences review it as they always do.
 import type { Course, Item, Quiz, Sentence } from "@norsk/course";
 
 import { askQuestion, pickOption } from "./quiz";
@@ -18,6 +20,8 @@ export interface PatternInput {
   known: ReadonlySet<string>;
   /** The course the pattern is from. */
   course: Course;
+  /** The learner was taught the pattern before and keeps missing it: the lesson is given again. */
+  again?: boolean;
 }
 
 export type PatternPhase =
@@ -31,6 +35,8 @@ export type PatternPhase =
 export interface PatternState {
   course: Course;
   item: Item;
+  /** The lesson is given again: the pattern was taught before. */
+  again: boolean;
   quiz: Quiz[];
   practice: Sentence[];
   /** What the learner has once the pattern is taught: the input's known items plus the pattern. */
@@ -51,12 +57,14 @@ export type PatternEvent =
   | { type: "next" };
 
 const init = ({
+  again = false,
   course,
   item,
   known,
   practice,
 }: PatternInput): Step<PatternState> =>
   stay({
+    again,
     course,
     done: false,
     item,
@@ -64,7 +72,13 @@ const init = ({
     phase: { step: "see" },
     practice,
     quiz: item.quiz ?? [],
-    result: { itemIds: [item.id], right: 0, taught: 1, wrong: 0 },
+    result: {
+      failed: [],
+      itemIds: [item.id],
+      right: 0,
+      taught: again ? 0 : 1,
+      wrong: 0,
+    },
     steps: practice.length > 0 ? 3 : 2,
   });
 
@@ -107,8 +121,13 @@ const produce = (
 const read = (state: PatternState, index: number): Step<PatternState> => {
   const quiz = askQuestion(state.quiz, index);
 
+  // A pattern that is given again is already in memory: teaching it would start its memory anew.
+  const taught: Effect[] = state.again
+    ? []
+    : [{ ids: [state.item.id], type: "teach" }];
+
   return quiz === null
-    ? produce(state, 0, [{ ids: [state.item.id], type: "teach" }])
+    ? produce(state, 0, taught)
     : stay({ ...state, phase: { quiz, step: "read" } });
 };
 
@@ -132,6 +151,7 @@ const practise = (
 
   const result = {
     ...state.result,
+    failed: [...state.result.failed, ...finished.result.failed],
     right: state.result.right + finished.result.right,
     wrong: state.result.wrong + finished.result.wrong,
   };

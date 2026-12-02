@@ -81,7 +81,7 @@ describe("an intro", () => {
       effects.filter((effect): boolean => effect.type === "teach")
     ).toEqual(ids.map((id) => teach(id)));
     expect(effects.at(-1)).toEqual({
-      result: { itemIds: ids, right: 3, taught: 3, wrong: 0 },
+      result: { failed: [], itemIds: ids, right: 3, taught: 3, wrong: 0 },
       type: "done",
     });
   });
@@ -142,7 +142,7 @@ describe("an intro", () => {
     ]);
 
     expect(effects.at(-1)).toEqual({
-      result: { itemIds: ids, right: 1, taught: 3, wrong: 2 },
+      result: { failed: [], itemIds: ids, right: 1, taught: 3, wrong: 2 },
       type: "done",
     });
     expect(effects.filter((effect) => effect.type === "teach")).toHaveLength(3);
