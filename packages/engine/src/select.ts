@@ -474,12 +474,13 @@ export const compression = (
   return { due: due.length, tasks: plan.cards + plan.sentences };
 };
 
-/** Sentences that practise a pattern and use only taught words, shortest first. */
+/** Sentences that practise a pattern and use only taught words, shortest first. None of those in `skip`. */
 export const practiceFor = (
   course: Course,
   patternId: string,
   known: Known,
-  limit: number
+  limit: number,
+  skip: ReadonlySet<string> = new Set()
 ): Sentence[] => {
   const withPattern: Known = {
     has: (id) => id === patternId || known.has(id),
@@ -487,7 +488,7 @@ export const practiceFor = (
 
   return course
     .sentencesWith(patternId)
-    .filter((s) => sentenceReady(s, withPattern))
+    .filter((s) => !skip.has(s.id) && sentenceReady(s, withPattern))
     .toSorted((a, b) => a.tokens.length - b.tokens.length)
     .slice(0, limit);
 };

@@ -14,9 +14,12 @@ export interface TaskResult {
   wrong: number;
   /** Items that are new to the learner. */
   taught: number;
+  /** The items a review recorded as failed. */
+  failed: string[];
 }
 
 export const EMPTY_RESULT: TaskResult = {
+  failed: [],
   itemIds: [],
   right: 0,
   taught: 0,

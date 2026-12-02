@@ -14,6 +14,8 @@
 // was recalled right a moment ago. The session keeps the time for those recalls in reserve, and
 // starts a task only if the task fits in the time that is left over. When nothing fits any more,
 // the session closes: it gives every item the recall it is owed, then it ends.
+// A grammar pattern that keeps failing in a session gets its lesson again, once: the correction
+// of one sentence does not show the whole rule, and the lesson does.
 import type {
   Course,
   Item,
@@ -56,7 +58,13 @@ export type Task =
       total: number;
     }
   | { type: "intro"; items: Item[] }
-  | { type: "pattern"; item: Item; practice: Sentence[] }
+  | {
+      type: "pattern";
+      item: Item;
+      practice: Sentence[];
+      /** The pattern was taught before and keeps failing: its lesson is given again. */
+      again: boolean;
+    }
   | { type: "card"; item: Item; reason: "learning" | "review" }
   | { type: "sentence"; sentence: Sentence; covers: string[] }
   | { type: "story"; story: Story }
@@ -97,6 +105,7 @@ export interface Choice {
   /**
    * The step of the plan that gave the task:
    * "sound" the sounds at the start; "learning" an item in its first minutes that is due;
+   * "relearn" the lesson of a pattern again, because the pattern kept failing in this session;
    * "planned" a review, new material or the story, as the time budget allows;
    * "waited" an item in its first minutes that is not due yet, for want of other work;
    * "spare" new material although recalls are going badly, because nothing else was left;
@@ -106,6 +115,7 @@ export interface Choice {
   step:
     | "sound"
     | "learning"
+    | "relearn"
     | "planned"
     | "waited"
     | "spare"
@@ -192,6 +202,14 @@ const AHEAD_ITEMS = 10;
 /** A new pattern is practised with at most this many sentences. */
 const PRACTICE_SENTENCES = 3;
 
+/**
+ * A pattern that failed this many times in a session gets its lesson again. One miss is corrected
+ * on the spot, and the correction is often enough. A pattern that keeps failing after it was
+ * corrected is not understood, and more sentences alone do not explain it. The number is a
+ * judgement: low enough to help within one session, high enough that a slip does not cost a lesson.
+ */
+const FAILS_BEFORE_LESSON = 3;
+
 /** How many of the last items are kept apart from the next task. */
 const RECENT_ITEMS = 3;
 
@@ -236,7 +254,11 @@ export const blockOf = (task: Task): Block => {
     return "story";
   }
 
-  return task.type === "intro" || task.type === "pattern" ? "new" : "review";
+  // A lesson that is given again teaches nothing new: it is review.
+  const fresh =
+    task.type === "intro" || (task.type === "pattern" && !task.again);
+
+  return fresh ? "new" : "review";
 };
 
 /** The first of the new items decides the task: a pattern is taught alone, words and phrases as a group. */
@@ -253,6 +275,7 @@ const newMaterial = (
 
   return first.kind === "pattern"
     ? {
+        again: false,
         item: first,
         practice: practiceFor(course, first.id, memory, PRACTICE_SENTENCES),
         type: "pattern",
@@ -287,6 +310,10 @@ export class Session {
   /** The last task taught something new. */
   private justTaught = false;
   private choice: Choice | null = null;
+  /** How many times each pattern failed in this session. */
+  private readonly patternFails = new Map<string, number>();
+  /** The patterns whose lesson was given again in this session. Each gets it once. */
+  private readonly relearned = new Set<string>();
 
   /**
    * `course` is what the session teaches and reviews.
@@ -373,6 +400,12 @@ export class Session {
     this.stats.wrong += result.wrong;
     this.stats.taught += result.taught;
 
+    for (const id of result.failed) {
+      if (this.course.item(id).kind === "pattern") {
+        this.patternFails.set(id, (this.patternFails.get(id) ?? 0) + 1);
+      }
+    }
+
     if (block === "review") {
       this.stats.reviewed += result.itemIds.length;
       this.firstTries = [result.wrong === 0, ...this.firstTries].slice(
@@ -396,6 +429,10 @@ export class Session {
     if (task.type === "pattern") {
       for (const sentence of task.practice) {
         this.usedSentences.add(sentence.id);
+      }
+
+      if (task.again) {
+        this.relearned.add(task.item.id);
       }
     }
 
@@ -477,6 +514,7 @@ export class Session {
     const steps: [Choice["step"], () => Task | null][] = [
       ["sound", () => (this.soundsLeft > 0 ? this.nextSound(view) : null)],
       ["learning", () => this.learningTask(view, due)],
+      ["relearn", () => this.fit(this.relearnTask(view), spare)],
       [
         "planned",
         () => this.plannedTask(view, due, spare, this.isStruggling()),
@@ -531,8 +569,10 @@ export class Session {
       }
 
       case "pattern": {
+        // A pattern that is given again is already scheduled: it commits the session to nothing.
         return (
-          typical("pattern") + RECALLS_AFTER_TEACHING * typical("sentence")
+          typical("pattern") +
+          (task.again ? 0 : RECALLS_AFTER_TEACHING * typical("sentence"))
         );
       }
 
@@ -607,6 +647,38 @@ export class Session {
    */
   private learningTask(view: SessionView, due: Due): Task | null {
     return this.recallTask(view, due.learning, "learning", this.recent);
+  }
+
+  /**
+   * The lesson of the pattern that failed most in this session, once it failed often enough.
+   * It is practised with sentences the session has not used, so that the learner applies the
+   * rule and does not repeat a sentence that was just corrected.
+   */
+  private relearnTask(view: SessionView): Task | null {
+    const [worst] = [...this.patternFails]
+      .filter(
+        ([id, fails]) => fails >= FAILS_BEFORE_LESSON && !this.relearned.has(id)
+      )
+      .toSorted(([, a], [, b]) => b - a);
+
+    if (worst === undefined) {
+      return null;
+    }
+
+    const [id] = worst;
+
+    return {
+      again: true,
+      item: this.course.item(id),
+      practice: practiceFor(
+        this.course,
+        id,
+        view.memory,
+        PRACTICE_SENTENCES,
+        this.usedSentences
+      ),
+      type: "pattern",
+    };
   }
 
   /** Reviews, new material and the story, in the order the time budget allows. Only what fits in the spare time. */

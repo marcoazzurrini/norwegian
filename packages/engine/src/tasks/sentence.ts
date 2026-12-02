@@ -1,10 +1,13 @@
 // A whole sentence: its meaning shown, the sentence typed. One sentence reviews every taught item in it.
 // A miss gets a hint and a second try. What fails is read from the first try:
 // - a word left out fails with everything on it;
-// - a word in the wrong form ("krone" for "kroner", "romer" for "rom") fails the grammar pattern on it,
-//   and the word passes;
-// - a word that is misspelled or another word fails as a word. Such an answer does not show whether
-//   the learner knew the form, so the patterns on it neither fail nor pass.
+// - a word in another of its forms ("krone" for "kroner", "huset" for "hus") fails a grammar pattern,
+//   and the word passes: the learner knows the word and how it is written. The pattern is the one
+//   on the word that was asked for, or else the one the typed form belongs to;
+// - a word that is misspelled or another word fails as a word. So does a word with an ending it
+//   does not have ("husen" for "huset", "romer" for "rom"): which endings a word takes is part of
+//   knowing the word. Such an answer does not show whether the learner knew the form, so the
+//   patterns on it neither fail nor pass.
 // Every other item in the sentence passes.
 import type { Course, Sentence, Token } from "@norsk/course";
 
@@ -12,6 +15,7 @@ import { gradeSentence } from "../grade";
 import type { SentenceGrade } from "../grade";
 import type { ReviewInput } from "../memory";
 import { exercised } from "../select";
+import { patternsOfForm } from "./form-rules";
 import { stay } from "./types";
 import type { Step, TaskMachine } from "./types";
 
@@ -56,8 +60,10 @@ export type SentencePhase =
       unsure: string[];
       last: SentenceGrade;
       /**
-       * The answer an explanation is about: the last one that was wrong.
-       * After a wrong first try and a right second one, that is the first. Null if no answer was wrong.
+       * The answer an explanation is about. That is the first try when it broke a grammar pattern:
+       * the first try is the one that is graded, and a slip in the second try must not take the
+       * place of the pattern in the explanation. Otherwise it is the last answer that was wrong:
+       * after a wrong first try and a right second one, the first. Null if no answer was wrong.
        */
       mistake: SentenceGrade | null;
     };
@@ -125,24 +131,64 @@ const sameStem = (one: string, other: string): boolean =>
   (one.startsWith(other) || other.startsWith(one));
 
 /**
- * True if one of the typed words is the word of this token in another form: "krone" for "kroner".
- * A form the word does not have counts too, when it is the word with another ending: "romer" for
- * "rom" shows that the learner knew the word and got its form wrong.
+ * The typed word that is the word of this token in another of its forms: "krone" for "kroner".
+ * Null when none is. A form the word does not have is not one of its forms.
+ */
+const otherForm = (
+  course: Course,
+  token: Token,
+  typed: string[]
+): string | null => {
+  if (token.w === undefined) {
+    return null;
+  }
+
+  const { forms, text } = course.item(token.w);
+
+  const spellings = new Set([
+    text.toLowerCase(),
+    ...(forms ?? []).map(({ form }) => form.toLowerCase()),
+  ]);
+
+  return typed.find((one) => spellings.has(one)) ?? null;
+};
+
+/**
+ * True if one of the typed words is meant as the word of this token: one of its forms, or the
+ * word with an ending it does not have, such as "romer" for "rom". This is what an explanation
+ * is told. For grading, an ending the word does not have is a mistake in the word: see `blameWord`.
  */
 const isSameWord = (course: Course, token: Token, typed: string[]): boolean => {
   if (token.w === undefined) {
     return false;
   }
 
-  const { forms, text } = course.item(token.w);
-  const word = text.toLowerCase();
+  const word = course.item(token.w).text.toLowerCase();
 
-  const spellings = new Set([
-    word,
-    ...(forms ?? []).map(({ form }) => form.toLowerCase()),
-  ]);
+  return (
+    otherForm(course, token, typed) !== null ||
+    typed.some((one) => sameStem(one, word))
+  );
+};
 
-  return typed.some((one) => spellings.has(one) || sameStem(one, word));
+/**
+ * The patterns to fail when the learner typed the word of this token in another of its forms.
+ * The patterns on the word that was asked for come first: the learner did not apply them.
+ * A word asked for in its plain form has none, and then the form that was typed tells: "huset"
+ * for "hus" uses the definite ending where it does not belong. Only taught patterns count.
+ */
+const formPatterns = (
+  { course, known }: SentenceInput,
+  token: Token,
+  typed: string
+): string[] => {
+  const asked = (token.p ?? []).filter((id) => known.has(id));
+
+  if (asked.length > 0 || token.w === undefined) {
+    return asked;
+  }
+
+  return patternsOfForm(course, token.w, typed).filter((id) => known.has(id));
 };
 
 /** What a wrong answer says about the items of a sentence. */
@@ -154,24 +200,26 @@ interface Blame {
 
 /** What a missed word says about its items. `typed` is what the learner wrote in its place. */
 const blameWord = (
-  { course, known }: SentenceInput,
+  input: SentenceInput,
   token: Token,
   typed: string[]
 ): Blame => {
+  const { course, known } = input;
   const everything = { failed: itemsOf(token), unsure: [] };
   const patterns = token.p ?? [];
-  const taughtPatterns = patterns.filter((id) => known.has(id));
 
   if (typed.length === 0) {
     return everything;
   }
 
-  // The right word in the wrong form: the learner knows the word, and the grammar went wrong.
+  const form = otherForm(course, token, typed);
+
+  // The right word in another of its forms: the learner knows the word, and the grammar went wrong.
   // With no taught pattern to blame, the word fails: a wrong answer must fail something.
-  if (isSameWord(course, token, typed)) {
-    return taughtPatterns.length > 0
-      ? { failed: taughtPatterns, unsure: [] }
-      : everything;
+  if (form !== null) {
+    const rules = formPatterns(input, token, form);
+
+    return rules.length > 0 ? { failed: rules, unsure: [] } : everything;
   }
 
   const word = [token.w, token.c].filter((id) => id !== undefined);
@@ -244,13 +292,17 @@ const hintFor = (input: SentenceInput, g: SentenceGrade): SentenceHint => {
   const token = s.tokens[firstMissed];
   const pattern = token?.p?.find((id) => known.has(id));
 
-  // A known word in the wrong form: the pattern is the better pointer.
-  if (
-    pattern !== undefined &&
-    token !== undefined &&
-    isSameWord(course, token, g.instead[0] ?? [])
-  ) {
-    return { id: pattern, kind: "pattern" };
+  const form =
+    token === undefined ? null : otherForm(course, token, g.instead[0] ?? []);
+
+  // A known word in another of its forms: the pattern that fails is the better pointer.
+  const [rule] =
+    token === undefined || form === null
+      ? []
+      : formPatterns(input, token, form);
+
+  if (rule !== undefined) {
+    return { id: rule, kind: "pattern" };
   }
 
   if (token?.w !== undefined) {
@@ -302,12 +354,35 @@ const showResult = (
 
 const NOTHING: Blame = { failed: [], unsure: [] };
 
+/**
+ * The items an answer is recorded for: the taught items of the sentence, then any pattern that
+ * failed without being in the sentence. "Huset" typed for "hus" fails the definite ending, which
+ * a sentence about "a house" does not have.
+ */
+export const reviewedItems = (
+  { covered, known }: SentenceState,
+  failed: readonly string[]
+): string[] => [
+  ...covered,
+  // A word the learner left out fails with everything on it, taught or not: only what is taught is recorded.
+  ...failed.filter((id) => known.has(id) && !covered.includes(id)),
+];
+
 const answer = (state: SentenceState, text: string): Step<SentenceState> => {
   const { phase, sentence } = state;
   const grade = gradeSentence(sentence, text);
 
   if (phase.step === "retry") {
-    return showResult(state, phase, grade, grade.correct ? phase.first : grade);
+    const brokeRule = phase.failed.some(
+      (id) => state.course.item(id).kind === "pattern"
+    );
+
+    return showResult(
+      state,
+      phase,
+      grade,
+      grade.correct || brokeRule ? phase.first : grade
+    );
   }
 
   if (grade.correct) {
@@ -333,9 +408,10 @@ const finish = (
   { failed, unsure }: Blame,
   now: number
 ): Step<SentenceState> => {
-  const { covered, sentence } = state;
+  const { sentence } = state;
+  const reviewed = reviewedItems(state, failed);
 
-  const inputs: ReviewInput[] = covered
+  const inputs: ReviewInput[] = reviewed
     .filter((id) => !unsure.includes(id))
     .map((id) => ({
       carrier: true,
@@ -343,7 +419,9 @@ const finish = (
       id,
     }));
 
-  const wrong = inputs.filter((input) => input.grade === "again").length;
+  const missed = inputs.flatMap((input) =>
+    input.grade === "again" ? [input.id] : []
+  );
 
   return {
     effects: [
@@ -351,10 +429,11 @@ const finish = (
       { at: now, id: sentence.id, type: "sentenceSeen" },
       {
         result: {
-          itemIds: covered,
-          right: inputs.length - wrong,
+          failed: missed,
+          itemIds: reviewed,
+          right: inputs.length - missed.length,
           taught: 0,
-          wrong,
+          wrong: missed.length,
         },
         type: "done",
       },

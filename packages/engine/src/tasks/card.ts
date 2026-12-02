@@ -105,6 +105,7 @@ const finish = (state: CardState, good: boolean): Step<CardState> => ({
     },
     {
       result: {
+        failed: good ? [] : [state.item.id],
         itemIds: [state.item.id],
         right: good ? 1 : 0,
         taught: 0,

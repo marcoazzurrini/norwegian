@@ -146,6 +146,8 @@ const afterRecall = (state: IntroState): Step<IntroState> => {
     effects: [
       {
         result: {
+          // A miss while an item is taught is not a review: nothing is recorded as failed.
+          failed: [],
           itemIds: state.items.map((it) => it.id),
           right: state.items.length - wrong,
           taught: state.items.length,

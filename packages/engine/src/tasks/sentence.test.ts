@@ -47,6 +47,7 @@ const recorded = (
   { at: T0, id: s.id, type: "sentenceSeen" },
   {
     result: {
+      failed: covered.filter((id) => failed.includes(id)),
       itemIds: covered,
       right: covered.length - failed.length,
       taught: 0,
@@ -55,6 +56,19 @@ const recorded = (
     type: "done",
   },
 ];
+
+/** What a first try fails, for a learner who has the sentence and the patterns its words can take. */
+const fails = (target: string, typed: string) => {
+  const sentence = sentenceOf(target);
+
+  return run([answer(typed)], sentence, [
+    ...sentenceItems(sentence),
+    "p:definite",
+    "p:plural-def",
+    "p:adj-agree",
+    "p:present",
+  ]).state.phase;
+};
 
 describe("a sentence", () => {
   test("starts by asking, and covers every taught item in it", () => {
@@ -230,18 +244,108 @@ describe("a sentence", () => {
     ).toMatchObject({ failed: ["p:plural"], unsure: [] });
   });
 
-  test("a word with an ending it does not have is the right word in the wrong form", () => {
+  test("a word with an ending it does not have fails as a word, and the pattern on it is not reviewed", () => {
     const rooms = sentenceOf("Huset vårt har fem rom.");
     const come = sentenceOf("Kom hit!");
+    const chair = sentenceOf("Jenta står på stolen.");
 
     expect(
       run([answer("huset vårt har fem romer")], rooms, [
         ...sentenceItems(rooms),
       ]).state.phase
-    ).toMatchObject({ failed: ["p:plural"], unsure: [] });
+    ).toMatchObject({
+      failed: ["w:rom:noun"],
+      hint: { id: "w:rom:noun", kind: "word" },
+      unsure: ["p:plural"],
+    });
     expect(
       run([answer("komm hit")], come, [...sentenceItems(come)]).state.phase
-    ).toMatchObject({ failed: ["p:imperative"], unsure: [] });
+    ).toMatchObject({ failed: ["w:komme:verb"], unsure: ["p:imperative"] });
+    // An "et" ending on an "en" word: the learner forgot which kind of word it is.
+    // Another word of the sentence shows the pattern right, so the pattern passes.
+    expect(
+      run([answer("jenta står på stolet")], chair, [...sentenceItems(chair)])
+        .state.phase
+    ).toMatchObject({ failed: ["w:stol:noun"], unsure: [] });
+  });
+
+  test("a form typed where the plain word belongs fails the pattern of that form, not the word", () => {
+    // The sentences use "huset" and "hjelper", and mark the pattern on them.
+    expect(
+      fails("Det er et gammelt hus.", "det er et gammelt huset")
+    ).toMatchObject({
+      failed: ["p:definite"],
+      hint: { id: "p:definite", kind: "pattern" },
+      unsure: [],
+    });
+    expect(fails("Kan du hjelpe meg?", "kan du hjelper meg")).toMatchObject({
+      failed: ["p:present"],
+    });
+    // No sentence uses "langt" of "lang" or "barnene": the kind of form tells the pattern.
+    expect(fails("Gata er lang.", "gata er langt")).toMatchObject({
+      failed: ["p:adj-agree"],
+    });
+    expect(fails("De har fem barn.", "de har fem barnene")).toMatchObject({
+      failed: ["p:plural-def"],
+    });
+  });
+
+  test("a pattern that fails without being in the sentence is recorded as failed", () => {
+    const long = sentenceOf("Gata er lang.");
+    const known = [...sentenceItems(long), "p:adj-agree"];
+    const events = [answer("gata er langt"), answer(long.target), next];
+    const [, review, , done] = run(events, long, known).effects;
+
+    expect(sentenceItems(long)).not.toContain("p:adj-agree");
+    expect(review).toMatchObject({
+      inputs: [
+        ...sentenceItems(long).map((id) => ({ grade: "good", id })),
+        { carrier: true, grade: "again", id: "p:adj-agree" },
+      ],
+    });
+    expect(done).toMatchObject({
+      result: { failed: ["p:adj-agree"], wrong: 1 },
+    });
+  });
+
+  test("a form typed where the plain word belongs fails the word while its pattern is not taught", () => {
+    const long = sentenceOf("Gata er lang.");
+
+    expect(
+      run([answer("gata er langt")], long, [...sentenceItems(long)]).state.phase
+    ).toMatchObject({
+      failed: ["w:lang:adj"],
+      hint: { id: "w:lang:adj", kind: "word" },
+    });
+  });
+
+  test("after two wrong tries the explanation is about the first when it broke a pattern", () => {
+    const shoes = sentenceOf("Hun har grønne sko.");
+    const known = [...sentenceItems(shoes)];
+
+    // The second try has a slip of its own. The first is the one that is graded.
+    const rule = run(
+      [answer("hun har grønn sko"), answer("hun har grønner sko")],
+      shoes,
+      known
+    ).state;
+
+    expect(rule.phase).toMatchObject({ failed: ["p:adj-agree"] });
+    expect(explainRequest(rule)).toMatchObject({
+      answer: "hun har grønn sko",
+      kind: "explain",
+    });
+
+    // A first try that broke no pattern: the explanation is about the last wrong answer.
+    const word = run(
+      [answer("hun har grønne skko"), answer("hun har grønne skoo")],
+      shoes,
+      known
+    ).state;
+
+    expect(explainRequest(word)).toMatchObject({
+      answer: "hun har grønne skoo",
+    });
   });
 
   test("a misspelled word fails as a word, and the pattern on it is not reviewed", () => {

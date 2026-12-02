@@ -109,6 +109,33 @@ describe("a pattern", () => {
     ).toBe(true);
   });
 
+  test("a lesson that is given again teaches nothing: the pattern keeps its memory", () => {
+    const { effects } = play(
+      patternTask,
+      {
+        again: true,
+        course,
+        item: neg,
+        known: new Set([...known, neg.id]),
+        practice: [],
+      },
+      read
+    );
+
+    expect(effects).toEqual([
+      {
+        result: {
+          failed: [],
+          itemIds: [neg.id],
+          right: 0,
+          taught: 0,
+          wrong: 0,
+        },
+        type: "done",
+      },
+    ]);
+  });
+
   test("without sentences the task ends when the pattern is taught", () => {
     const { effects, state } = run(read, []);
 
@@ -116,7 +143,13 @@ describe("a pattern", () => {
     expect(effects).toEqual([
       teach,
       {
-        result: { itemIds: [neg.id], right: 0, taught: 1, wrong: 0 },
+        result: {
+          failed: [],
+          itemIds: [neg.id],
+          right: 0,
+          taught: 1,
+          wrong: 0,
+        },
         type: "done",
       },
     ]);
@@ -186,6 +219,7 @@ describe("a pattern", () => {
     expect(reviews.every((input) => input.carrier === true)).toBe(true);
     expect(ended.effects.at(-1)).toEqual({
       result: {
+        failed: failed.map((input) => input.id),
         itemIds: [neg.id],
         right: reviews.length - failed.length,
         taught: 1,

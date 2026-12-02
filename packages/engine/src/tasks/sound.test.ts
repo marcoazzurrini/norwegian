@@ -46,7 +46,7 @@ describe("a sound question", () => {
     expect(state).toMatchObject({ done: false, picked: "a", right: true });
     expect(effects).toEqual([answered(true)]);
     expect(run([{ side: "a", type: "tap" }, next]).effects.at(-1)).toEqual({
-      result: { itemIds: [], right: 1, taught: 0, wrong: 0 },
+      result: { failed: [], itemIds: [], right: 1, taught: 0, wrong: 0 },
       type: "done",
     });
   });
@@ -58,7 +58,7 @@ describe("a sound question", () => {
     expect(effects).toEqual([
       answered(false),
       {
-        result: { itemIds: [], right: 0, taught: 0, wrong: 1 },
+        result: { failed: [], itemIds: [], right: 0, taught: 0, wrong: 1 },
         type: "done",
       },
     ]);

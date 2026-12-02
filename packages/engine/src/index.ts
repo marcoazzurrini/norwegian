@@ -94,7 +94,7 @@ export type { PatternEvent, PatternInput, PatternState } from "./tasks/pattern";
 
 export type { QuizState } from "./tasks/quiz";
 
-export { explainRequest, sentenceTask } from "./tasks/sentence";
+export { explainRequest, reviewedItems, sentenceTask } from "./tasks/sentence";
 
 export type {
   Difference,

@@ -25,7 +25,7 @@ export type SessionTotals = SessionStats & {
 export type TaskIds =
   | { task: "sound"; group: string; target: "a" | "b" }
   | { task: "intro"; items: string[] }
-  | { task: "pattern"; item: string; practice: string[] }
+  | { task: "pattern"; item: string; practice: string[]; again: boolean }
   | { task: "card"; item: string; reason: "learning" | "review" }
   | { task: "sentence"; sentence: string; covers: string[] }
   | { task: "story"; story: string }
@@ -74,6 +74,7 @@ export const taskIds = (task: Task): TaskIds => {
 
     case "pattern": {
       return {
+        again: task.again,
         item: task.item.id,
         practice: task.practice.map((sentence) => sentence.id),
         task: "pattern",

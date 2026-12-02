@@ -17,6 +17,7 @@ const recorded = (grade: "good" | "again"): Effect[] => [
   { inputs: [{ grade, id: hus.id }], type: "review" },
   {
     result: {
+      failed: grade === "good" ? [] : [hus.id],
       itemIds: [hus.id],
       right: grade === "good" ? 1 : 0,
       taught: 0,

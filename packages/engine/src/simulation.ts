@@ -7,6 +7,7 @@ import type { Item, Sentence } from "@norsk/course";
 import {
   Session,
   applyReview,
+  blockOf,
   cardTask,
   createScheduler,
   dueItems,
@@ -241,7 +242,7 @@ class Learner {
 
       const elapsedBefore = session.elapsedMs;
       const known = new Set(this.memory.keys());
-      const isNew = task.type === "intro" || task.type === "pattern";
+      const isNew = blockOf(task) === "new";
 
       const record = {
         closing: session.closing,
@@ -456,7 +457,13 @@ class Learner {
       case "pattern": {
         return this.drive(
           patternTask,
-          { course, item: task.item, known, practice: task.practice },
+          {
+            again: task.again,
+            course,
+            item: task.item,
+            known,
+            practice: task.practice,
+          },
           (state) => this.patternMove(state)
         );
       }

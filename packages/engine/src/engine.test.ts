@@ -5,6 +5,7 @@ import type { Sentence } from "@norsk/course";
 
 import {
   Session,
+  blockOf,
   applyReview,
   compression,
   createScheduler,
@@ -457,6 +458,7 @@ const withMiss = (mem: Map<string, Mem>, id: string, at: number): void => {
 
 /** What a review task reports: how many first tries were right and wrong. */
 const answered = (right: number, wrong: number) => ({
+  failed: [],
   itemIds: [],
   right,
   taught: 0,
@@ -495,7 +497,13 @@ const playToEnd = (usedMs: number) => {
 
       session.complete(
         task,
-        { itemIds: ids, right: ids.length, taught: ids.length, wrong: 0 },
+        {
+          failed: [],
+          itemIds: ids,
+          right: ids.length,
+          taught: ids.length,
+          wrong: 0,
+        },
         ms
       );
     } else if (task.type === "card") {
@@ -514,7 +522,7 @@ const playToEnd = (usedMs: number) => {
 
       session.complete(
         task,
-        { itemIds: [id], right: 1, taught: 0, wrong: 0 },
+        { failed: [], itemIds: [id], right: 1, taught: 0, wrong: 0 },
         7000
       );
     } else {
@@ -524,6 +532,15 @@ const playToEnd = (usedMs: number) => {
 
   return { asked, session, taught: taughtIds };
 };
+
+/** What a review task reports when each of these items failed. */
+const missed = (ids: string[]) => ({
+  failed: ids,
+  itemIds: ids,
+  right: 0,
+  taught: 0,
+  wrong: ids.length,
+});
 
 describe("a session", () => {
   test("a short first session starts teaching straight away", () => {
@@ -825,6 +842,46 @@ describe("a session", () => {
       reason: "learning",
       type: "card",
     });
+  });
+
+  test("a pattern that keeps failing gets its lesson again, once in a session", async () => {
+    const mem = await taught([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], T0);
+    const session = new Session(course, 15, () => 0.3);
+    const now = T0 + 40 * DAY;
+
+    let task = session.next(view(mem), now);
+
+    while (task.type === "sound") {
+      task = session.next(view(mem), now);
+    }
+
+    // Two misses are corrected on the spot. A word that fails never brings a lesson.
+    session.complete(task, missed(["p:definite", "w:hus:noun"]), 1000);
+    session.complete(task, missed(["p:definite", "w:hus:noun"]), 1000);
+    session.complete(task, missed(["w:hus:noun"]), 1000);
+    expect(session.next(view(mem), now).type).not.toBe("pattern");
+
+    session.complete(task, missed(["p:definite"]), 1000);
+
+    const lesson = session.next(view(mem), now);
+
+    expect(lesson).toMatchObject({
+      again: true,
+      item: { id: "p:definite" },
+      type: "pattern",
+    });
+    expect(session.lastChoice?.step).toBe("relearn");
+    expect(lesson.type === "pattern" && lesson.practice.length).toBe(3);
+    // A lesson that is given again is review, and teaches nothing new.
+    expect(blockOf(lesson)).toBe("review");
+
+    session.complete(lesson, missed(["p:definite"]), 60_000);
+    session.complete(task, missed(["p:definite"]), 1000);
+    session.complete(task, missed(["p:definite"]), 1000);
+
+    const after = session.next(view(mem), now);
+
+    expect(after.type === "pattern" && after.again).toBe(false);
   });
 });
 
